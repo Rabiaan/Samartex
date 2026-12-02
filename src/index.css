@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    color: #2b241f;
+    background-color: #ffffff;
+  }
+
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: #ffffff;
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.font-display-serif {
+  font-family: 'Cinzel', Georgia, serif;
+}
+
+.font-main-heading {
+  font-family: 'adobe-gurmukhi', 'Adobe Gurmukhi', 'Noto Serif Gurmukhi', 'Tiro Gurmukhi', Georgia, serif;
+}
+
+.font-quote-serif {
+  font-family: 'Lora', Georgia, serif;
+}

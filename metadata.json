@@ -1,0 +1,6 @@
+{
+  "name": "Samar Tex",
+  "description": "Premium Collection Comfort — Furniture, home decor, home textiles, and bespoke room customization by Samar Tex.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
