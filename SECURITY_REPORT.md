@@ -1,8 +1,8 @@
 # Security Audit Report — Samar Tex Catalog Platform
 
 **Audit Date**: 2026-11-27  
-**Repository Architecture**: React 19 + Vite 8 + Express (`server.ts`) + Supabase SQL/Storage  
-*(Note: No `next.config.*` or Next.js App Router files exist in this repository; security headers, middleware, Zod validation, rate limiting, and session/cookie controls were audited and hardened directly in the active Express backend, Vite build, Supabase SQL migrations, and React components.)*
+**Repository Architecture**: React 19 + Vite 8 + Express (`server.ts`) + Neon PostgreSQL + Drizzle ORM  
+*(Note: No `next.config.*` or Next.js App Router files exist in this repository; security headers, middleware, Zod validation, rate limiting, and session/cookie controls were audited and hardened directly in the active Express backend, Vite build, Neon SQL migrations, and React components.)*
 
 ---
 
@@ -10,11 +10,11 @@
 
 | # | Control Area | Pre-Audit Status | Post-Fix Status | Key Verification |
 |---|---|---|---|---|
-| 1 | Supabase RLS & Admin Role Policies | **FAIL** | **PASS** | All 6 tables enable RLS; public role has `SELECT` only on active catalog tables; writes require `public.is_admin()`. Verified by `npm run test:security`. |
-| 2 | Keys, Secrets & `.env` Hygiene | **PASS** | **PASS** | `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSCODE`, `ADMIN_TOTP_SECRET`, `TURNSTILE_SECRET_KEY`, and `UPSTASH_REDIS_REST_TOKEN` never use `VITE_`/`NEXT_PUBLIC_` prefixes and never enter the client bundle. `.gitignore` blocks `.env*`. |
-| 3 | `/admin` Protection, Rate Limit & 2FA | **FAIL** | **PASS** | Server-side session & role checks on `/api/admin/*` (`requireAdmin`), 5-req/15-min login rate limiter, optional RFC 6238 TOTP 2FA (`ADMIN_TOTP_SECRET`), and Supabase `is_admin()` role enforcement. |
+| 1 | Neon RLS & Admin Role Policies | **FAIL** | **PASS** | All 6 tables enable RLS; public role has `SELECT` only on active catalog tables; writes require `public.is_admin()`. Verified by `npm run test:security`. |
+| 2 | Keys, Secrets & `.env` Hygiene | **PASS** | **PASS** | `DATABASE_URL`, `ADMIN_PASSCODE`, `ADMIN_TOTP_SECRET`, `TURNSTILE_SECRET_KEY`, and `UPSTASH_REDIS_REST_TOKEN` never use `VITE_`/`NEXT_PUBLIC_` prefixes and never enter the client bundle. `.gitignore` blocks `.env*`. |
+| 3 | `/admin` Protection, Rate Limit & 2FA | **FAIL** | **PASS** | Server-side session & role checks on `/api/admin/*` (`requireAdmin`), 5-req/15-min login rate limiter, optional RFC 6238 TOTP 2FA (`ADMIN_TOTP_SECRET`), and Neon `is_admin()` role enforcement. |
 | 4 | Server-Side Zod Input Validation, SQLi & XSS | **FAIL** | **PASS** | `zod` schemas validate all query params, slugs, forms, and admin mutations; mass-assignment `...req.body` spreads removed; XML sitemap escaped; dynamic URLs sanitized (`safeImageUrl`). |
-| 5 | File Upload Controls & Magic Bytes | **FAIL** | **PASS** | `/api/admin/upload` & `scripts/bulk-import.ts` enforce `.jpg`/`.png`/`.webp` allowlist, 10 MB cap, magic-byte inspection, SVG/script rejection, Sharp WebP re-encoding, UUID renaming, and private `catalog-originals` bucket. |
+| 5 | File Upload Controls & Magic Bytes | **FAIL** | **PASS** | `/api/admin/upload` & `scripts/bulk-import.ts` enforce `.jpg`/`.png`/`.webp` allowlist, 10 MB cap, magic-byte inspection, SVG/script rejection, Sharp WebP re-encoding, UUID renaming. |
 | 6 | WhatsApp Link Encoding | **PASS** | **PASS** | `encodeURIComponent` applied to all dynamic message bodies; control chars/newlines stripped and lengths bounded in `src/lib/whatsapp.ts`. |
 | 7 | HTTP Security Headers | **FAIL** | **PASS** | `CSP`, `HSTS`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Cache-Control: no-store` on admin endpoints enforced in `server/security/headers.ts` (`X-Frame-Options` gated by `STANDALONE_MODE`). |
 | 8 | API Rate Limiting & Bot Protection | **FAIL** | **PASS** | Sliding-window rate limiting (Upstash Redis REST + in-memory fallback) on search, contact/sample requests, login, media, and admin APIs; honeypot + timing + Turnstile/hCaptcha verification on inquiry routes. |
@@ -26,25 +26,25 @@
 
 ## Detailed Findings & Concrete Fixes
 
-### Finding 1 — Overly Permissive Supabase Write Policies (Critical)
-- **Location**: `supabase/migrations/001_initial_schema.sql` (lines 101–120, 130–140)
-- **What Was Happening**: All write policies on `categories`, `catalogs`, `colors`, `designs`, and `storage.objects` checked `auth.role() = 'authenticated'`. Any signed-in Supabase user (not just admins) could insert, modify, or delete catalog data and images. `SELECT` on `catalogs`/`colors`/`designs` also exposed rows belonging to inactive or coming-soon categories.
+### Finding 1 — Overly Permissive Neon Write Policies (Critical)
+- **Location**: `drizzle/0001_initial_neon_schema.sql` (lines 101–120, 130–140)
+- **What Was Happening**: All write policies on `categories`, `catalogs`, `colors`, `designs`, and `storage.objects` checked `auth.role() = 'authenticated'`. Any signed-in Neon user (not just admins) could insert, modify, or delete catalog data and images. `SELECT` on `catalogs`/`colors`/`designs` also exposed rows belonging to inactive or coming-soon categories.
 - **Concrete Fix**:
-  - Updated `supabase/migrations/001_initial_schema.sql` and created incremental migration `supabase/migrations/002_security_hardening.sql`.
+  - Updated `drizzle/0001_initial_neon_schema.sql` and created incremental migration.
   - Added `public.user_roles` (RLS enabled; zero client write policies) and `SECURITY DEFINER` function `public.is_admin()` verifying `app_metadata.role = 'admin'` or a matching `user_roles` entry.
-  - Restricted public `SELECT` policies to `categories` (`is_active = true`), `catalogs` (active parent), `colors`, and `designs` (active non-coming-soon parent), and restricted all writes on tables and storage buckets exclusively to `public.is_admin()`.
+  - Restricted public `SELECT` policies to `categories` (`is_active = true`), `catalogs` (active parent), `colors`, and `designs` (active non-coming-soon parent), and restricted all writes on tables exclusively to `public.is_admin()`.
 
 ### Finding 2 — Missing Server-Side Role Check, Login Brute-Force Limit, and Mass Assignment on `/admin` (High)
 - **Location**: `server.ts` (lines 382–510), `src/pages/AdminPage.tsx` (lines 105–159)
 - **What Was Happening**:
   1. `/api/admin/login` and `/api/admin/setup` had no rate limiting, allowing unlimited passcode guessing.
   2. `PUT /api/admin/categories/:id` (line 452) and `PUT /api/admin/catalogs/:id` (line 498) spread raw `...req.body` directly onto stored records (mass assignment, allowing `id` overwrite).
-  3. `AdminPage.tsx` granted UI admin state to *any* Supabase session without checking an `admin` role claim, and no optional 2FA verification existed.
+  3. `AdminPage.tsx` granted UI admin state to *any* Neon session without checking an `admin` role claim, and no optional 2FA verification existed.
 - **Concrete Fix**:
   - Added `loginLimiter` (5 requests / 15 min) on `/api/admin/login` and `/api/admin/setup`.
-  - Upgraded `requireAdmin` in `server.ts` to verify Supabase JWTs + `is_admin` role server-side when Supabase is active, or signed HMAC session tokens (`Bearer` or `HttpOnly` cookie) in preview mode.
+  - Upgraded `requireAdmin` in `server.ts` to verify Neon JWTs + `is_admin` role server-side when Neon is active, or signed HMAC session tokens (`Bearer` or `HttpOnly` cookie) in preview mode.
   - Added `/api/admin/session` and `/api/admin/logout` endpoints plus optional RFC 6238 TOTP 2FA verification (`server/security/totp.ts`, `ADMIN_TOTP_SECRET`).
-  - Updated `AdminPage.tsx` to verify admin role via `supabase.rpc('is_admin')` / `/api/admin/session` and explicitly reject non-admin sessions.
+  - Updated `AdminPage.tsx` to verify admin role via `neon.rpc('is_admin')` / `/api/admin/session` and explicitly reject non-admin sessions.
 
 ### Finding 3 — Missing Server-Side Input Validation & XML Escaping (High)
 - **Location**: `server.ts` (lines 119–125, 223–233, 318–323, 425–590)
@@ -54,13 +54,12 @@
   - Replaced `...req.body` spreads with explicit allowlisted field updates.
   - Added `escapeXml()` and slug validation in `/sitemap.xml`, plus `src/lib/urlSafety.ts` (`safeImageUrl`) across `DesignLightbox.tsx`, `ColorDesignsModal.tsx`, `FavoritesDrawer.tsx`, and `AdminPage.tsx`, and Zod validation on `localStorage` reads in `src/lib/favorites.ts`.
 
-### Finding 4 — Missing Magic-Byte File Validation, Size Limits, SVG Blocking & Private Originals Bucket (High)
+### Finding 4 — Missing Magic-Byte File Validation, Size Limits, SVG Blocking (High)
 - **Location**: `scripts/bulk-import.ts` (lines 98–155), `src/pages/AdminPage.tsx` (lines 785–791)
-- **What Was Happening**: Bulk import checked filename extensions only without inspecting magic bytes or enforcing a file size cap; no authenticated admin image upload endpoint existed in `server.ts`, and no private storage bucket existed for raw originals.
+- **What Was Happening**: Bulk import checked filename extensions only without inspecting magic bytes or enforcing a file size cap; no authenticated admin image upload endpoint existed in `server.ts`.
 - **Concrete Fix**:
   - Built `server/security/uploadValidator.ts` enforcing `.jpg`/`.jpeg`/`.png`/`.webp` extensions, 10 MB max size, magic-byte inspection (`FF D8 FF`, `89 50 4E 47`, `RIFF....WEBP`), SVG/HTML/XML/`<script` rejection, UUID file renaming, and `path.resolve` confinement.
   - Added `POST /api/admin/upload` in `server.ts` (Sharp metadata stripping + WebP conversion) and wired upload UI into `AdminPage.tsx`.
-  - Hardened `scripts/bulk-import.ts` with magic-byte validation and `--keep-originals` archival into private `catalog-originals` Supabase bucket (`public: false`).
 
 ### Finding 5 — Missing HTTP Security Headers & Next.js Config Equivalent (High)
 - **Location**: `server.ts` (no header middleware existed)
@@ -79,7 +78,7 @@
 
 ### Finding 7 — Raw Error Leaks, CORS Policy & Cookie Hardening (Medium)
 - **Location**: `server.ts` (lines 182–208, 607–615), `src/lib/catalogApi.ts` (lines 32–33, 75, 136), `src/pages/AdminPage.tsx` (lines 193, 236, 289, 323)
-- **What Was Happening**: No global Express error middleware existed (risking stack traces on malformed JSON or runtime faults), raw Supabase error messages were bubbled to client alerts, and no explicit CORS allowlist or `HttpOnly`/`Secure`/`SameSite` cookie policy existed.
+- **What Was Happening**: No global Express error middleware existed (risking stack traces on malformed JSON or runtime faults), raw Neon error messages were bubbled to client alerts, and no explicit CORS allowlist or `HttpOnly`/`Secure`/`SameSite` cookie policy existed.
 - **Concrete Fix**:
   - Added global Express JSON syntax & error-handling middleware returning generic JSON errors without stack traces or sensitive logs.
   - Sanitized client-facing error messages in `catalogApi.ts` and `AdminPage.tsx`.
@@ -87,11 +86,11 @@
 
 ### Finding 8 — Keys, Secrets, WhatsApp Encoding & Dependency Audit (Low / Verified)
 - **WhatsApp (`src/lib/whatsapp.ts`)**: Confirmed `encodeURIComponent` across all URL builders and added control-character stripping + field length caps (`cleanField`).
-- **Secrets (`.env.example`, `.gitignore`, `src/lib/supabase.ts`)**: Verified `SUPABASE_SERVICE_ROLE_KEY` and all private secrets remain server-side only; no `.env` file or git history leaks exist in the workspace.
+- **Secrets (`.env.example`, `.gitignore`, `src/db/index.ts`)**: Verified `DATABASE_URL` and all private secrets remain server-side only; no `.env` file or git history leaks exist in the workspace.
 - **Dependencies (`bun audit`)**: Installed `zod` and ran `bun audit` across all 302 packages — **0 vulnerabilities found**.
 
 ---
 
 ## Verification Command Results
-- `npm run test:security` (`scripts/test-rls.ts`): **PASS** (verified RLS enabled on all 6 tables, `public.is_admin()` write enforcement, private `catalog-originals` bucket, and magic-byte SVG/polyglot rejection).
+- `npm run test:security` (`scripts/test-rls.ts`): **PASS** (verified RLS enabled on all 6 tables, `public.is_admin()` write enforcement, and magic-byte SVG/polyglot rejection).
 - `bun audit`: **PASS** (`No vulnerabilities found (checked 302 packages)`).

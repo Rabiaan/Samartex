@@ -6,7 +6,7 @@ This guide covers everything needed to configure, run, seed, bulk-import images,
 
 ## 1. Architecture & Routes
 
-The application runs on **React + TypeScript + Tailwind CSS + Express (`server.ts`)** with **Supabase (PostgreSQL + Auth + Storage)** support:
+The application runs on **React + TypeScript + Tailwind CSS + Express (`server.ts`)** with **Neon PostgreSQL + Drizzle ORM** support:
 
 - `/` — Existing Samar Tex homepage (category cards & navigation link to `/catalogs/*`)
 - `/catalogs` — Global catalogs & categories overview with search by catalog name or design code, plus filters for Category, Color Family, and Use Case
@@ -19,16 +19,22 @@ The application runs on **React + TypeScript + Tailwind CSS + Express (`server.t
 ### Key Files
 ```text
 ├── server.ts                                 # Express server (WebP media, /sitemap.xml, API fallback, Vite middleware)
-├── supabase/migrations/001_initial_schema.sql# Database schema, indexes, RLS policies, Storage bucket
+├── drizzle/
+│   ├── 0001_initial_neon_schema.sql          # Database schema, indexes, RLS policies
+│   └── schema.ts                             # Drizzle schema definitions
 ├── scripts/
 │   ├── seed-data.ts                          # Seed data (4 categories, 3 catalogs, 8 colors each, 3 designs each)
-│   ├── seed.ts                               # Upserts seed data into Supabase Postgres
-│   └── bulk-import.ts                        # Batch WebP converter & Supabase uploader
+│   ├── seed.ts                               # Upserts seed data into Neon Postgres
+│   ├── create-admin.ts                       # Creates admin user with TOTP
+│   ├── migrate.ts                            # Runs Drizzle migrations
+│   └── bulk-import.ts                        # Batch WebP converter & Neon uploader
 ├── src/
 │   ├── types/catalog.ts                      # TypeScript interfaces & slug helper
+│   ├── db/
+│   │   ├── index.ts                          # Neon PostgreSQL connection pool + Drizzle client
+│   │   └── schema.ts                         # Drizzle schema definitions
 │   ├── lib/
-│   │   ├── supabase.ts                       # Supabase browser client
-│   │   ├── catalogApi.ts                     # Reads from Supabase (or /api/catalog/* fallback)
+│   │   ├── catalogApi.ts                     # Reads from Neon via Express /api/catalog/* (or local fallback)
 │   │   ├── whatsapp.ts                       # wa.me message builders
 │   │   └── favorites.ts                      # localStorage favorites store
 │   ├── components/                           # Header, Footer, Breadcrumbs, Lightbox, ColorDesignsModal, FavoritesDrawer
@@ -44,30 +50,34 @@ Create a `.env` file (or configure Secrets in your hosting/preview environment) 
 | Variable | Scope | Description |
 | :--- | :--- | :--- |
 | `NEXT_PUBLIC_WHATSAPP_NUMBER` | Client | WhatsApp business number with country code, digits only (e.g. `923218748873`) |
-| `NEXT_PUBLIC_SUPABASE_URL` | Client & Server | Your Supabase project URL (`https://xxxx.supabase.co`) |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Client & Server | Your Supabase public `anon` key |
-| `SUPABASE_SERVICE_ROLE_KEY` | Server / CLI only | Your Supabase `service_role` key (used by `seed.ts` and `bulk-import.ts`; **never expose in client code**) |
-| `ADMIN_PASSCODE` | Server only | Optional passcode for `/admin` preview mode when Supabase is not configured |
+| `DATABASE_URL` | Server | Neon PostgreSQL connection string (`postgresql://user:pass@host/db?sslmode=require`) |
+| `ADMIN_PASSCODE` | Server only | Optional passcode for `/admin` preview mode when Neon is not configured |
+| `ADMIN_TOTP_SECRET` | Server only | TOTP secret for admin 2FA (base32) |
 | `APP_URL` | Server | Public base URL of the site (used in `/sitemap.xml`) |
 
 ---
 
-## 3. Supabase Database & Storage Setup
+## 3. Neon Database & Migration Setup
 
-1. Create a new project in [Supabase](https://supabase.com).
-2. Open **SQL Editor** in your Supabase dashboard.
-3. Copy the entire contents of `supabase/migrations/001_initial_schema.sql` and run it. This creates:
-   - Tables: `categories`, `catalogs`, `colors`, `designs`
-   - Indexes on all slugs, foreign keys, `use_cases` (GIN), and `design_code`
-   - Row-Level Security (RLS) policies allowing public reads and authenticated admin writes
-   - Public storage bucket `catalog-media` with public read and authenticated write policies
-4. In Supabase **Authentication -> Users**, click **Add User** and create an email/password account for your admin login.
+1. Create a new project in [Neon](https://neon.tech).
+2. Copy the connection string from your Neon dashboard.
+3. Set `DATABASE_URL` in `.env`.
+4. Run migrations:
+   ```bash
+   npm run migrate
+   ```
+
+This creates:
+- Tables: `categories`, `catalogs`, `colors`, `designs`, `user_roles`, `contact_inquiries`
+- Indexes on all slugs, foreign keys, `use_cases` (GIN), and `design_code`
+- Row-Level Security (RLS) policies allowing public reads and admin writes
+- Admin role verification via `public.is_admin()` function
 
 ---
 
 ## 4. Seeding Initial Data
 
-After setting `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` in `.env`, run:
+After setting `DATABASE_URL` in `.env`, run:
 
 ```bash
 npm install
@@ -80,11 +90,24 @@ This seeds:
 - 8 colors per catalog (24 colors)
 - 3 designs per color (72 design codes such as `VEL-NAV-01` through `VEL-NAV-03`)
 
-*(Note: When Supabase env vars are not set yet, the app automatically runs in preview mode backed by the Express API in `server.ts` using the same seed dataset and dynamic WebP textures.)*
+*(Note: When `DATABASE_URL` is not set, the app automatically runs in preview mode backed by the Express API in `server.ts` using the same seed dataset and dynamic WebP textures.)*
 
 ---
 
-## 5. Running & Building
+## 5. Creating Admin User
+
+```bash
+npm run create-admin
+```
+
+This creates an admin user with:
+- Email: `admin@samartex.com`
+- Password: `SamarTex2024!`
+- TOTP 2FA enabled (secret from `ADMIN_TOTP_SECRET`)
+
+---
+
+## 6. Running & Building
 
 - **Development server (port 3000)**:
   ```bash
@@ -102,9 +125,9 @@ This seeds:
 
 ---
 
-## 6. Bulk Image Import Workflow
+## 7. Bulk Image Import Workflow
 
-Use `scripts/bulk-import.ts` to batch-process raw fabric photos into WebP thumbnails and full-size images, upload them to Supabase Storage, and automatically populate `catalogs`, `colors`, and `designs` rows.
+Use `scripts/bulk-import.ts` to batch-process raw fabric photos into WebP thumbnails and full-size images, and automatically populate `catalogs`, `colors`, and `designs` rows in Neon PostgreSQL.
 
 ### Image Naming Convention
 Place `.jpg`, `.jpeg`, `.png`, or `.webp` files in a local folder using this filename format:
@@ -136,17 +159,16 @@ Supported `--category` slugs:
 
 What the script does automatically for each file:
 1. Generates a **1400px max** WebP full image (`quality: 86`) and a **400x400** WebP thumbnail (`quality: 80`) using `sharp`.
-2. Uploads both to `catalog-media/{catalog}/{color}/{design}.webp` and `{design}_thumb.webp`.
-3. Upserts the `catalogs`, `colors` (setting `swatch_image` and inferring `color_family`), and `designs` rows in Postgres.
+2. Upserts the `catalogs`, `colors` (setting `swatch_image` and inferring `color_family`), and `designs` rows in Neon PostgreSQL.
 
 ---
 
-## 7. Using the Admin Portal (`/admin`)
+## 8. Using the Admin Portal (`/admin`)
 
 Navigate to `/admin` (also linked as **Catalog Admin** in the footer):
 
-- **When Supabase is configured**: Sign in using the email and password of your Supabase Auth user.
-- **When running in preview mode (without Supabase)**:
+- **When Neon is configured**: Sign in using the email and password of your admin user (created via `npm run create-admin`), plus TOTP 2FA.
+- **When running in preview mode (without Neon)**:
   - If `ADMIN_PASSCODE` is set in `.env` / Secrets, enter that passcode to sign in.
   - If `ADMIN_PASSCODE` is not set yet, `/admin` displays a **first-run setup form** where you can choose a passcode (minimum 6 characters) to unlock management for the running server session.
 
@@ -158,7 +180,7 @@ Inside `/admin`, use the tabs to manage:
 
 ---
 
-## 8. WhatsApp Ordering & Favorites
+## 9. WhatsApp Ordering & Favorites
 
 - **Design Lightbox & Color Panel**:
   - **Order on WhatsApp** opens `wa.me/{NEXT_PUBLIC_WHATSAPP_NUMBER}` with:

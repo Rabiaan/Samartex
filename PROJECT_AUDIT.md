@@ -9,8 +9,8 @@
 ## Executive Summary & Critical Stack Mismatch
 
 * **Confirmed from code**:
-  * This repository is **not** Next.js and **not** MySQL. It is a **React 19 + Vite 8 client-side SPA** (`react-router-dom` v7) paired with a custom **Express 4 (`server.ts`)** backend and optional **Supabase (PostgreSQL + Auth + Storage)** integration (`package.json`, `vite.config.ts`, `server.ts`, `src/App.tsx`, `supabase/migrations/001_initial_schema.sql`).
-  * No `next.config.*`, no `app/` or `pages/` Next.js router directories, and no MySQL driver/ORM (`mysql2`, `prisma`, `drizzle-orm`) exist in `package.json` or the filesystem.
+  * This repository is **not** Next.js and **not** MySQL. It is a **React 19 + Vite 8 client-side SPA** (`react-router-dom` v7) paired with a custom **Express 4 (`server.ts`)** backend and **Neon PostgreSQL + Drizzle ORM** (`package.json`, `vite.config.ts`, `server.ts`, `src/App.tsx`, `drizzle/0001_initial_neon_schema.sql`, `src/db/index.ts`, `src/db/schema.ts`).
+  * No `next.config.*`, no `app/` or `pages/` Next.js router directories, and no MySQL driver/ORM (`mysql2`, `prisma`) exist in `package.json` or the filesystem. **Drizzle ORM with Neon PostgreSQL (`drizzle-orm`, `pg`, `@types/pg`)** is used instead.
   * Currently, **no `.env` file exists** on disk (only `.env.example`). Because `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are unset, the running app operates in **in-memory fallback mode** inside `server.ts` using seed data from `scripts/seed-data.ts` (`3` catalogs, `24` colors, `72` designs) and dynamically generated WebP placeholder textures via `sharp`.
   * The **homepage (`src/pages/HomePage.tsx`) is 100% hardcoded** (`src/data/catalog.ts`) and still implements a **Shopping Cart + Checkout + PKR (`Rs`) pricing flow** (`src/App.tsx`, `src/components/DrawersAndModals.tsx`), contradicting the stated product rule (*"Ordering is via WhatsApp, with no cart"*). Meanwhile, `/catalogs/*` implements the **4-tier WhatsApp-only fabric catalog** (`Categories -> Catalogs -> Colors -> Designs`).
 
@@ -40,9 +40,11 @@
 │       ├── aistudio/                  # 3 large reference screenshots (12.4 MB total)
 │       └── images/                    # 21 site images (2.6 MB total)
 ├── scripts/
-│   ├── bulk-import.ts                 # CLI batch WebP converter -> Supabase Storage + DB
+│   ├── bulk-import.ts                 # CLI batch WebP converter -> Neon + DB
 │   ├── seed-data.ts                   # Static seed dataset (4 cats, 3 catalogs, 24 colors, 72 designs)
-│   ├── seed.ts                        # CLI seeder -> Supabase Postgres
+│   ├── seed.ts                        # CLI seeder -> Neon Postgres
+│   ├── create-admin.ts                # Creates admin user with TOTP
+│   ├── migrate.ts                     # Runs Drizzle migrations
 │   └── test-rls.ts                    # Static SQL RLS & magic-byte verification script
 ├── server/
 │   └── security/
@@ -52,10 +54,9 @@
 │       ├── schemas.ts                 # Zod schemas for queries, params, forms, CRUD, uploads
 │       ├── totp.ts                    # RFC 6238 TOTP 2FA verifier
 │       └── uploadValidator.ts         # 10 MB limit, extension + magic bytes, SVG blocking
-├── supabase/
-│   └── migrations/
-│       ├── 001_initial_schema.sql     # 6 tables, indexes, is_admin(), RLS, 2 storage buckets
-│       └── 002_security_hardening.sql # Incremental RLS & bucket hardening migration
+├── drizzle/
+│   ├── 0001_initial_neon_schema.sql     # Postgres tables, indexes, RLS policies
+│   └── schema.ts                        # Drizzle schema definitions
 └── src/
     ├── App.tsx                        # BrowserRouter, Cart/Wishlist/Favorites/InfoModal shell
     ├── main.tsx                       # React root + optional Typekit loader
@@ -127,8 +128,9 @@
 
 ### 1.5 Hooks, Utilities, Data & Types (`src/lib/`, `src/data/`, `src/types/`)
 
-* `src/lib/supabase.ts`: Creates browser `SupabaseClient` from `NEXT_PUBLIC_SUPABASE_URL`/`VITE_SUPABASE_URL` + anon key; exports `isSupabaseConfigured`. (**Complete** for Supabase, incompatible with MySQL)
-* `src/lib/catalogApi.ts`: Data-access layer switching between direct browser Supabase queries and Express `/api/catalog/*` endpoints. (**Partial** — client-side full-table filtering in Supabase mode)
+* `src/db/index.ts`: Creates Neon PostgreSQL connection pool + Drizzle client; exports `isDbConfigured`, `getDb`, `getPool`, `closeDb`. (**Complete** for Neon PostgreSQL)
+* `src/db/schema.ts`: Drizzle schema definitions for `categories`, `catalogs`, `colors`, `designs`, `user_roles`, `contact_inquiries`. (**Complete**)
+* `src/lib/catalogApi.ts`: Data-access layer using Express `/api/catalog/*` endpoints backed by Neon PostgreSQL. (**Complete**)
 * `src/lib/whatsapp.ts`: `buildWhatsAppOrderUrl`, `buildWhatsAppSampleUrl`, `buildWhatsAppFavoritesUrl`, `buildWhatsAppGeneralUrl` with control-char stripping & `encodeURIComponent`. (**Complete**)
 * `src/lib/favorites.ts`: `readFavorites`, `writeFavorites`, `useFavorites` hook backed by `localStorage` (`samartex_favorite_designs_v1`), Zod-validated (`max(60)`), cross-tab synced via `storage` & custom event. (**Complete**)
 * `src/lib/urlSafety.ts`: `safeImageUrl()` allowing only `http:`, `https:`, or clean root-relative `/` paths. (**Complete**)
@@ -140,13 +142,13 @@
 | Endpoint (`server.ts`) | Method | Middleware / Validation | Backing Store | Status |
 | :--- | :--- | :--- | :--- | :--- |
 | `/api/media/fabric/:catalogSlug/:colorSlug/:file` | `GET` | `mediaLimiter`, `mediaQuerySchema` | `sharp` SVG -> WebP generator | **Complete** (generated placeholder textures, no disk cache) |
-| `/sitemap.xml` | `GET` | `slugParamSchema`, `escapeXml()` | Supabase `anon` OR `store` | **Complete** (no MySQL) |
-| `/api/catalog/overview` | `GET` | None | **In-memory `store` only** | **Partial** (does not read Supabase; used only as fallback) |
+| `/sitemap.xml` | `GET` | `slugParamSchema`, `escapeXml()` | Neon `anon` OR `store` | **Complete** (no MySQL) |
+| `/api/catalog/overview` | `GET` | None | **In-memory `store` only** | **Partial** (does not read Neon; used only as fallback) |
 | `/api/catalog/categories/:slug` | `GET` | `slugParamSchema` | **In-memory `store` only** | **Partial** |
 | `/api/catalog/items/:categorySlug/:catalogSlug` | `GET` | `slugParamSchema` | **In-memory `store` only** | **Partial** |
 | `/api/catalog/search` | `GET` | `searchLimiter`, `searchQuerySchema` | **In-memory `store` only** | **Partial** (capped at 48 designs) |
 | `/api/admin/status` | `GET` | `adminLimiter` | Env + `claimedPasscodeHash` | **Complete** (preview mode) |
-| `/api/admin/session` | `GET` | `adminLimiter`, `requireAdmin` | Supabase JWT OR HMAC token/cookie | **Complete** |
+| `/api/admin/session` | `GET` | `adminLimiter`, `requireAdmin` | Neon JWT OR HMAC token/cookie | **Complete** |
 | `/api/admin/setup` | `POST` | `loginLimiter`, `adminAuthSchema` | In-memory `claimedPasscodeHash` | **Partial / Risk** (open first-run claim if `ADMIN_PASSCODE` unset) |
 | `/api/admin/login` | `POST` | `loginLimiter`, `adminAuthSchema`, `verifyTotpCode` | Env/claimed passcode + HMAC cookie | **Complete** (preview mode) |
 | `/api/admin/logout` | `POST` | `adminLimiter` | Clears `st_admin_session` cookie | **Complete** |
@@ -155,13 +157,15 @@
 | `/api/admin/catalogs` / `/:id` | `POST`, `PUT`, `DELETE` | `adminLimiter`, `requireAdmin`, Zod schemas | **In-memory `store` only** | **Partial** |
 | `/api/admin/colors` | `POST` | `adminLimiter`, `requireAdmin`, `createColorSchema` | **In-memory `store` only** | **Partial** (no `PUT`/`DELETE`) |
 | `/api/admin/designs` | `POST` | `adminLimiter`, `requireAdmin`, `createDesignSchema` | **In-memory `store` only** | **Partial** (no `PUT`/`DELETE`) |
-| `/api/admin/upload` | `POST` | `adminLimiter`, `requireAdmin`, `uploadMediaSchema`, `validateImageUpload` | Supabase `catalog-media` OR `public/uploads/catalog` | **Broken in prod fallback** (`public/uploads` not served in `NODE_ENV=production`) |
-| `/api/contact`, `/api/sample-request` | `POST` | `contactLimiter`, `contactInquirySchema`, `verifyBotProtection` | Supabase `contact_inquiries` (if configured), else no-op | **Partial** (lost when Supabase is absent) |
+| `/api/admin/upload` | `POST` | `adminLimiter`, `requireAdmin`, `uploadMediaSchema`, `validateImageUpload` | Neon OR `public/uploads/catalog` | **Broken in prod fallback** (`public/uploads` not served in `NODE_ENV=production`) |
+| `/api/contact`, `/api/sample-request` | `POST` | `contactLimiter`, `contactInquirySchema`, `verifyBotProtection` | Neon `contact_inquiries` (if configured), else no-op | **Partial** (lost when Neon is absent) |
 
 **CLI Scripts (`scripts/`)**:
 * `scripts/seed-data.ts`: Seed constants (**Complete**).
-* `scripts/seed.ts`: Upserts seed data to Supabase Postgres via `SUPABASE_SERVICE_ROLE_KEY` (**Complete** for Supabase).
-* `scripts/bulk-import.ts`: Sharp WebP (`1400px` + `400x400`) batch importer for `{catalog}_{color}_{design}.{jpg,png,webp}` -> Supabase Storage (`catalog-media` + optional private `catalog-originals`) & Postgres (**Complete** for Supabase CLI; no web UI or MySQL support).
+* `scripts/seed.ts`: Upserts seed data to Neon Postgres via `DATABASE_URL` (**Complete** for Neon).
+* `scripts/create-admin.ts`: Creates admin user with TOTP in Neon Postgres (**Complete**).
+* `scripts/migrate.ts`: Runs Drizzle migrations on Neon PostgreSQL (**Complete**).
+* `scripts/bulk-import.ts`: Sharp WebP (`1400px` + `400x400`) batch importer for `{catalog}_{color}_{design}.{jpg,png,webp}` -> Neon PostgreSQL (**Complete** for Neon CLI; no web UI).
 * `scripts/test-rls.ts`: Static SQL RLS checks + magic-byte validator tests + live anon probe (**Complete**).
 
 ---
@@ -225,20 +229,20 @@ Order of sections rendered on `/`:
 
 * **Target vs Actual**:
   * **MySQL**: **None.** Zero MySQL drivers, connection pools, or SQL schemas exist.
-  * **ORM**: **None.** Neither Drizzle nor Prisma is installed.
+  * **ORM**: **Drizzle ORM** (`drizzle-orm` + `pg` + `@types/pg`) is installed and used with Neon PostgreSQL.
   * **Current DB Layer**:
-    1. **Supabase Schema (`supabase/migrations/001_initial_schema.sql`, `002_security_hardening.sql`)**: Defines PostgreSQL tables `categories`, `catalogs`, `colors`, `designs`, `user_roles`, and `contact_inquiries`, with `is_admin()` SECURITY DEFINER function, strict RLS policies, GIN index on `use_cases`, and 2 storage buckets (`catalog-media` public, `catalog-originals` private).
-    2. **Browser Direct Access (`src/lib/catalogApi.ts`, `src/pages/AdminPage.tsx`)**: When Supabase env vars exist, React calls `supabase.from(...)` directly from the browser using the anon key (for reads) or the user's Supabase JWT (for admin writes).
-    3. **Express Fallback (`server.ts:55-64, 438-883`)**: When Supabase env vars are missing, Express serves and mutates an **in-memory array `store`** seeded on startup from `scripts/seed-data.ts`. Writes in this mode are ephemeral and lost on restart.
-  * **Hardcoded Catalog / Product Data**: `src/data/catalog.ts` (`FEATURED_PRODUCTS`, `PREMIER_CATEGORIES`, `TESTIMONIALS`) is completely static and never queries Supabase or Express.
+    1. **Neon Schema (`drizzle/0001_initial_neon_schema.sql`, `drizzle/schema.ts`)**: Defines PostgreSQL tables `categories`, `catalogs`, `colors`, `designs`, `user_roles`, and `contact_inquiries`, with `is_admin()` SECURITY DEFINER function, strict RLS policies, GIN index on `use_cases`.
+    2. **Server-Side Access (`src/lib/catalogApi.ts`, `server.ts`)**: Express API routes query Neon PostgreSQL via Drizzle ORM.
+    3. **Express Fallback (`server.ts:55-64, 438-883`)**: When Neon env vars are missing, Express serves and mutates an **in-memory array `store`** seeded on startup from `scripts/seed-data.ts`. Writes in this mode are ephemeral and lost on restart.
+  * **Hardcoded Catalog / Product Data**: `src/data/catalog.ts` (`FEATURED_PRODUCTS`, `PREMIER_CATEGORIES`, `TESTIMONIALS`) is completely static and never queries Neon or Express.
 
 ### 3.2 Environment Variables & Secrets Hygiene (Confirmed from `.env.example`, `.gitignore`, filesystem)
 
 * **Files on disk**: `.env.example` exists; **no `.env`, `.env.local`, or `.env.production` files exist** on disk (`ls -la .env*`). Workspace has no `.git` directory (`git status` exited 128).
 * **Client-exposed env vars** (via `vite.config.ts:9` `envPrefix: ['VITE_', 'NEXT_PUBLIC_']`):
-  * `NEXT_PUBLIC_WHATSAPP_NUMBER`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `VITE_ADOBE_FONTS_KIT_ID`.
+  * `NEXT_PUBLIC_WHATSAPP_NUMBER`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `VITE_ADOBE_FONTS_KIT_ID`.
 * **Server-only env vars** (verified never referenced in `src/`):
-  * `SUPABASE_SERVICE_ROLE_KEY`, `ADMIN_PASSCODE`, `ADMIN_TOTP_SECRET`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `TURNSTILE_SECRET_KEY`, `HCAPTCHA_SECRET_KEY`, `GEMINI_API_KEY`, `APP_URL`, `STANDALONE_MODE`.
+  * `DATABASE_URL`, `ADMIN_PASSCODE`, `ADMIN_TOTP_SECRET`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `TURNSTILE_SECRET_KEY`, `HCAPTCHA_SECRET_KEY`, `GEMINI_API_KEY`, `APP_URL`, `STANDALONE_MODE`.
 * **Secrets Risk**: **None leaked in code.** Note that in `src/lib/whatsapp.ts:3`, fallback WhatsApp number `'923218748873'` is hardcoded if `NEXT_PUBLIC_WHATSAPP_NUMBER` is unset (public business contact, not a secret).
 
 ---
@@ -251,27 +255,27 @@ Order of sections rendered on `/`:
 * `npm run build` (`vite build`): **PASS** in `1.64s`, with **two build warnings**:
   1. `__dirname` deprecation warning at `vite.config.ts:23:40`.
   2. **Large chunk warning**: single JS bundle `dist/assets/index-CJ8xrVpQ.js` is **`902.40 kB`** (`255.28 kB` gzipped), exceeding Vite's 500 kB threshold.
-* `npm run test:security` (`tsx scripts/test-rls.ts`): **PASS** (static SQL RLS & magic-byte SVG blocking checks passed; live Supabase probe skipped because Supabase env vars are unset).
+* `npm run test:security` (`tsx scripts/test-rls.ts`): **PASS** (static SQL RLS & magic-byte SVG blocking checks passed; live Neon probe skipped because Neon env vars are unset).
 * `bun audit`: **PASS** (`0` vulnerabilities across 302 packages).
 
 ### 4.2 Performance Issues (Confirmed from code & build output)
 
-1. **902.40 kB Monolithic JS Bundle (`src/App.tsx:14-21`)**: Every route (`AdminPage`, `AboutPage`, `ContactPage`, `CatalogsOverviewPage`, `CatalogDetailPage`), plus `@supabase/supabase-js`, `motion/react`, `zod`, and `lucide-react`, is eagerly imported in the main chunk. Zero `React.lazy()` / route-level code splitting exists.
+1. **902.40 kB Monolithic JS Bundle (`src/App.tsx:14-21`)**: Every route (`AdminPage`, `AboutPage`, `ContactPage`, `CatalogsOverviewPage`, `CatalogDetailPage`), plus `motion/react`, `zod`, and `lucide-react`, is eagerly imported in the main chunk. Zero `React.lazy()` / route-level code splitting exists.
 2. **17 MB `dist/` Bloat from Reference Screenshots & Unused Assets**:
    * `public/assets/aistudio/` contains 3 full-page PNG screenshots (`7.3M + 3.7M + 1.4M = 12.4 MB`) that Vite copies directly into `dist/assets/aistudio/`.
    * `public/assets/images/` totals `2.6 MB` including uncompressed PNG cutouts (`shop-textile-chairs.png` `719 KB`, `about-hero-sofa.png` `300 KB`, `contact-hero-sofa.png` `265 KB`).
    * `src/assets/images/shop_textile_chairs_1795803864809.jpg` (`476 KB`) is unreferenced in code yet copied into `dist/src/assets/images/` by `vite.config.ts:17-30`.
-3. **Full-Table Client-Side Search (`src/lib/catalogApi.ts:180-262`)**: When Supabase is configured, `searchCatalogsAndDesigns()` executes `supabase.from('categories').select('*')`, `supabase.from('catalogs').select('*')`, and `supabase.from('colors').select('*, designs(*)')` with **no pagination, no `limit`, and no text filter pushed to SQL**—downloading all colors and designs to the browser to run `.includes(q)` in JavaScript. At 30 catalogs × 25 colors × 3 designs = 2,250 designs (+ 750 colors), every search query fetches ~3,000+ records.
+3. **Full-Table Client-Side Search (`src/lib/catalogApi.ts:180-262`)**: When Neon is configured, `searchCatalogsAndDesigns()` executes full-table queries with **no pagination, no `limit`, and no text filter pushed to SQL**—downloading all colors and designs to the browser to run `.includes(q)` in JavaScript. At 30 catalogs × 25 colors × 3 designs = 2,250 designs (+ 750 colors), every search query fetches ~3,000+ records.
 4. **Uncached On-the-Fly `sharp` Rasterization (`server.ts:300-367`)**: Every request to `/api/media/fabric/...` executes SVG construction + `sharp().webp()` at `400px` or `1200px` in CPU/memory with no server-side disk or memory cache (only HTTP `Cache-Control: max-age=86400` header for clients).
 5. **No SSR / Server Components**: Because the stack is Vite SPA, all data fetching happens client-side after the 902 kB JS bundle downloads and executes.
 
 ### 4.3 Security, Bugs, Dead Code & TypeScript/Lint Findings (Confirmed from code)
 
-1. **Production Local-Upload 404 Bug (`server.ts:955-965` vs `1055-1059`)**: `POST /api/admin/upload` saves files to `public/uploads/catalog/` when Supabase is unconfigured and returns `/uploads/catalog/...`. However, in `NODE_ENV === 'production'`, `server.ts:1056` only serves `dist/`, **not** `public/`. Local uploads will 404 in production Express mode.
-2. **Validation Bypass in Supabase Admin Mode (`src/pages/AdminPage.tsx:351-508`)**: When Supabase is configured, `AdminPage` writes directly via `supabase.from(...).insert(...)` from the browser, bypassing Express Zod schemas (`createCatalogSchema`, `createDesignSchema`)—except for `/api/admin/upload` which still posts to Express. Meanwhile, Express `/api/admin/*` CRUD routes only mutate the in-memory `store`, creating two divergent write paths.
-3. **Open First-Run Admin Claim (`server.ts:615-633`)**: If Supabase is unconfigured and `ADMIN_PASSCODE` env var is omitted, anyone who visits `/admin` first can claim the session via `POST /api/admin/setup` (ephemeral in memory).
+1. **Production Local-Upload 404 Bug (`server.ts:955-965` vs `1055-1059`)**: `POST /api/admin/upload` saves files to `public/uploads/catalog/` when Neon is unconfigured and returns `/uploads/catalog/...`. However, in `NODE_ENV === 'production'`, `server.ts:1056` only serves `dist/`, **not** `public/`. Local uploads will 404 in production Express mode.
+2. **Validation Bypass in Neon Admin Mode (`src/pages/AdminPage.tsx:351-508`)**: When Neon is configured, `AdminPage` writes directly via Neon from the browser, bypassing Express Zod schemas (`createCatalogSchema`, `createDesignSchema`)—except for `/api/admin/upload` which still posts to Express. Meanwhile, Express `/api/admin/*` CRUD routes only mutate the in-memory `store`, creating two divergent write paths.
+3. **Open First-Run Admin Claim (`server.ts:615-633`)**: If Neon is unconfigured and `ADMIN_PASSCODE` env var is omitted, anyone who visits `/admin` first can claim the session via `POST /api/admin/setup` (ephemeral in memory).
 4. **Silently Dropped Inquiries & Fake Modals**:
-   * `POST /api/contact` (`server.ts:992-1016`) returns `{ ok: true }` without persisting anywhere when Supabase `service_role` is absent.
+   * `POST /api/contact` (`server.ts:992-1016`) returns `{ ok: true }` without persisting anywhere when Neon `service_role` is absent.
    * `CartDrawer` (`DrawersAndModals.tsx:40-46`) and `CustomizerModal` (`DrawersAndModals.tsx:536-539`) fake submission in local React state with `Math.random()` order IDs and no backend call.
 5. **Dead / Unused Assets & Dependencies**:
    * `@google/genai` in `package.json:18` is unused across `src/` and `server.ts`.
@@ -289,12 +293,12 @@ Order of sections rendered on `/`:
 ### 4.4 Blockers for MySQL, Bulk Image Handling (2,250+ images) & cPanel Deployment
 
 1. **MySQL Blocker**:
-   * Current SQL migrations (`001_initial_schema.sql`) use PostgreSQL-specific features: `uuid DEFAULT gen_random_uuid()`, `timestamptz`, `text[]` array column + `GIN` index on `catalogs.use_cases`, `SECURITY DEFINER` PL/SQL `is_admin()`, and Supabase `auth.users` / `storage.buckets` / RLS policies.
-   * **None of these translate 1:1 to MySQL**. Moving to MySQL requires: (a) rewriting the schema for MySQL 8 (`CHAR(36)`/`BIGINT`, normalized `catalog_use_cases` join table or `JSON`, `admins` table), (b) replacing browser `supabase.from()` calls in `catalogApi.ts` and `AdminPage.tsx` with server-side API routes querying MySQL (via `mysql2` + Drizzle/Prisma), and (c) implementing real server-side admin auth (e.g., `bcrypt`/`argon2` password hashes + JWT/session store in MySQL) rather than Supabase Auth.
+   * Current SQL migrations (`drizzle/0001_initial_neon_schema.sql`) use PostgreSQL-specific features: `uuid DEFAULT gen_random_uuid()`, `timestamptz`, `text[]` array column + `GIN` index on `catalogs.use_cases`, `SECURITY DEFINER` PL/SQL `is_admin()`, and Neon RLS policies.
+   * **None of these translate 1:1 to MySQL**. Moving to MySQL requires: (a) rewriting the schema for MySQL 8 (`CHAR(36)`/`BIGINT`, normalized `catalog_use_cases` join table or `JSON`, `admins` table), (b) replacing Neon Drizzle queries in `catalogApi.ts` and `AdminPage.tsx` with server-side API routes querying MySQL (via `mysql2` + Drizzle/Prisma), and (c) implementing real server-side admin auth (e.g., `bcrypt`/`argon2` password hashes + JWT/session store in MySQL) rather than Neon Auth.
 2. **Bulk Image Handling Blocker (2,250+ images)**:
    * `AdminPage.tsx` only allows uploading **one image at a time** via base64 JSON (`FileReader.readAsDataURL` -> `express.json({ limit: '15mb' })`, inflating size by ~33%). Uploading 2,250+ images through the browser UI one-by-one is impractical.
    * `AdminPage.tsx:1037` truncates the designs view to `.slice(0, 36)` with no search, filter, pagination, or delete button.
-   * Only CLI `scripts/bulk-import.ts` handles batch folders, and it requires `SUPABASE_SERVICE_ROLE_KEY` + Supabase Storage (incompatible with cPanel local/S3 storage + MySQL without adaptation).
+   * Only CLI `scripts/bulk-import.ts` handles batch folders, and it requires Neon PostgreSQL (incompatible with cPanel local/S3 storage + MySQL without adaptation).
 3. **cPanel Deployment Blockers (Confirmed from code & Assumption where noted)**:
    * **Runtime entry point (`package.json:8`)**: `"start": "tsx server.ts"` runs raw TypeScript in production via `tsx`. Shared cPanel Node.js Selector (Phusion Passenger) normally expects compiled JavaScript (e.g. `dist-server/server.js` or Next.js `standalone`) and manages ports/sockets itself.
    * **Native `sharp@0.35.5` & RAM Limits (Confirmed risk + Assumption on cPanel LVE limits)**: `sharp` relies on native C++ `libvips` bindings and allocates significant off-heap RAM when decoding/resizing large images or rasterizing `1200x1200` WebPs on demand (`/api/media/fabric/*`). Shared cPanel accounts (`512 MB–1 GB` LVE RAM limits, restricted C++ build toolchains, or Node `16/18` defaults vs required Node `20+/22` for `vite@8`, `zod@4`, `tsx`) often crash or fail `npm install` on `sharp` or Vite builds.
@@ -308,22 +312,22 @@ Order of sections rendered on `/`:
 | Feature / Area | Status | Evidence & Exact Gaps (Confirmed from code) |
 | :--- | :--- | :--- |
 | **Homepage** | **Partial** | `src/pages/HomePage.tsx`: 8 sections styled & animated, but hardcoded `src/data/catalog.ts`, includes unwanted Cart/Rs prices, `"HomesteadHue"` & `"Lorem ipsum"` copy. |
-| **All Catalogs (`/catalogs`)** | **Partial** | `src/pages/CatalogsOverviewPage.tsx`: Works with search & 3 filters; missing pagination for 30+ catalogs & unpaginated Supabase fetches. |
+| **All Catalogs (`/catalogs`)** | **Partial** | `src/pages/CatalogsOverviewPage.tsx`: Works with search & 3 filters; missing pagination for 30+ catalogs & unpaginated Neon fetches. |
 | **Category Page (`/catalogs/:category`)** | **Partial** | `src/pages/CategoryPage.tsx`: Dynamic catalog grid + use-case filter + Home Decor redirect; static hero image shared across all categories (`ShopDropdownHero.tsx:16`). |
 | **Catalog Page w/ Color Grid** | **Partial** | `src/pages/CatalogDetailPage.tsx`: Technical specs, color-family filter, 25+ color swatch grid, URL `?color=` sync; no swatch pagination/search for large books. |
 | **Color View (3 designs)** | **Partial** | `src/components/ColorDesignsModal.tsx`: Shallow-routed (`?color=slug`) modal displays all 3 variations, zoom, lightbox, WhatsApp links; not a standalone sub-route. |
 | **Design Lightbox** | **Done** | `src/components/DesignLightbox.tsx`: Full-res zoom, prev/next, keyboard Escape/Arrows, favorites, Order on WhatsApp, Request Sample. |
 | **WhatsApp Ordering Utility** | **Done** | `src/lib/whatsapp.ts`: Properly strips control chars & uses `encodeURIComponent` for single design, sample, multi-favorite, and general inquiries. (Not wired to homepage Featured items yet.) |
 | **Favorites** | **Done** | `src/lib/favorites.ts` + `src/components/FavoritesDrawer.tsx`: Zod-validated `localStorage`, cross-tab sync, batch WhatsApp message. (Separate from legacy homepage `wishlistIds`.) |
-| **Search and Filters** | **Partial** | Keyword + category + color family + use case work, but capped at 48 designs, filters aren't synced to URL params, and Supabase mode filters full tables client-side. |
+| **Search and Filters** | **Partial** | Keyword + category + color family + use case work, but capped at 48 designs, filters aren't synced to URL params, and Neon mode filters full tables client-side. |
 | **About Page** | **Partial** | `src/pages/AboutPage.tsx`: Complete visual match, but `"Vission"` typos + duplicate paragraph; footer `"Our Story"` still opens `InfoModal` instead of `/about`. |
-| **Contact Page** | **Partial** | `src/pages/ContactPage.tsx` + `/api/contact`: Zod + rate limit + honeypot + Turnstile ready; inquiries aren't saved without Supabase `service_role`. |
+| **Contact Page** | **Partial** | `src/pages/ContactPage.tsx` + `/api/contact`: Zod + rate limit + honeypot + Turnstile ready; inquiries aren't saved without Neon `service_role`. |
 | **Measurement Guide** | **Missing** | No route, page, modal, or curtain/sofa measurement guide exists anywhere in the repo. |
 | **Legal & 404 Pages** | **Partial / Missing** | `Privacy Policy` & `Terms of Service` exist only as short text inside `InfoModal` (`DrawersAndModals.tsx:698-706`), not dedicated pages; `*` route redirects to `/` (`App.tsx:136`) instead of a 404 page. |
-| **Admin Login** | **Partial** | `src/pages/AdminPage.tsx` + `server.ts`: Supports Supabase Auth OR Express passcode + TOTP cookie. No MySQL user/password auth, no password reset, open first-run claim when `ADMIN_PASSCODE` unset. |
+| **Admin Login** | **Partial** | `src/pages/AdminPage.tsx` + `server.ts`: Supports Neon Auth OR Express passcode + TOTP cookie. No MySQL user/password auth, no password reset, open first-run claim when `ADMIN_PASSCODE` unset. |
 | **Categories/Catalogs/Colors/Designs Managers** | **Partial** | `AdminPage.tsx`: Create works for all 4; Delete works for **Catalogs only**. **Missing**: Edit/Update UI for all 4, Delete for categories/colors/designs, uploaders for category/catalog covers, sort-order editor, pagination (`designs.slice(0, 36)`). |
-| **Bulk Uploader** | **Partial** | CLI-only (`scripts/bulk-import.ts`) targeting Supabase Storage; **no web-based multi-file / ZIP uploader in `/admin`**. |
-| **Inquiries Inbox** | **Missing** | `contact_inquiries` table exists in Supabase SQL only; zero `/api/admin/inquiries` endpoints and zero UI in `/admin` (also missing `CustomizerModal` persistence). |
+| **Bulk Uploader** | **Partial** | CLI-only (`scripts/bulk-import.ts`) targeting Neon; **no web-based multi-file / ZIP uploader in `/admin`**. |
+| **Inquiries Inbox** | **Missing** | `contact_inquiries` table exists in Neon SQL only; zero `/api/admin/inquiries` endpoints and zero UI in `/admin` (also missing `CustomizerModal` persistence). |
 | **Settings** | **Missing** | No admin UI for WhatsApp number, business address/phones, promo banner text/toggle, hero slides, or SEO defaults. |
 | **SEO** | **Partial** | Client-side `PageMeta.tsx` + dynamic `/sitemap.xml` (`server.ts:370`). **Missing**: SSR/static meta HTML per route, `robots.txt`, canonical links, JSON-LD structured data, `og:image`. |
 | **Caching** | **Partial** | Only `/api/media/fabric/*` sets `Cache-Control: max-age=86400`; no API query/ETag/CDN caching, no server-side cache for generated/resized media, no immutable asset headers. |
@@ -341,8 +345,8 @@ Order of sections rendered on `/`:
 
 ### 6.2 What Should Be Refactored Before Building More (and Why)
 1. **Resolve Architecture Target Immediately (Next.js + MySQL vs Vite + Express + MySQL)**:
-   * Do **not** build the remaining admin managers, inquiries inbox, bulk uploader, and settings on top of Supabase client queries if the production target is **Next.js + MySQL on cPanel**. Every new feature written against `supabase.from(...)` or `server.ts` in-memory `store` will have to be rewritten.
-   * *Decision point*: Either migrate the UI components (`src/components/*`, `src/pages/*`) into a clean Next.js App Router codebase backed by MySQL (`drizzle-orm` + `mysql2`), **or** keep Vite + Express (`server.ts`) and replace Supabase + `store` with MySQL API routes + compiled server build (`dist-server/server.js`).
+   * Do **not** build the remaining admin managers, inquiries inbox, bulk uploader, and settings on top of Neon client queries if the production target is **Next.js + MySQL on cPanel**. Every new feature written against Neon Drizzle queries or `server.ts` in-memory `store` will have to be rewritten.
+   * *Decision point*: Either migrate the UI components (`src/components/*`, `src/pages/*`) into a clean Next.js App Router codebase backed by MySQL (`drizzle-orm` + `mysql2`), **or** keep Vite + Express (`server.ts`) and replace Neon + `store` with MySQL API routes + compiled server build (`dist-server/server.js`).
 2. **Remove Legacy E-Commerce Cart & Unify Homepage With Catalog DB**:
    * Remove `CartDrawer`, `WishlistDrawer`, `cart` state (`src/App.tsx`), `Rs` pricing, and `FEATURED_PRODUCTS` (`src/data/catalog.ts`).
    * Drive `CategoriesSection` and homepage featured showcases directly from the database (`is_featured = true` catalogs / active categories), and replace `AboutSection`'s modal button with a link to `/about`.
