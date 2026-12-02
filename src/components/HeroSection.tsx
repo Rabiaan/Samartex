@@ -81,7 +81,8 @@ export function HeroSection({ onExplore }: HeroSectionProps) {
     <section
       ref={heroRef}
       id="top"
-      className="w-full bg-[#E4E1DC] relative z-20 overflow-x-clip pt-3 pb-10 lg:pb-0 lg:min-h-[760px] xl:min-h-[820px]"
+      className="w-full bg-[#E4E1DC] relative z-20 overflow-x-clip pt-3 pb-10 lg:pb-0 min-h-[calc(100svh-88px)]"
+      style={{ minHeight: 'calc(100svh - 88px)' }}
     >
       {/* Right-aligned Boucle Chair Image (40% width of hero section, editorial curtain unveil) */}
       <motion.div
@@ -98,12 +99,12 @@ export function HeroSection({ onExplore }: HeroSectionProps) {
         transition={{ duration: 1.05, delay: 0.24, ease: EDITORIAL_EASE }}
         className="hidden lg:block absolute right-0 top-[185px] xl:top-[205px] bottom-0 w-[40%] z-10 overflow-hidden will-change-transform"
       >
-          <img
-            src="/assets/images/hero-boucle.webp"
-            alt="Textured cream boucle lounge chair beside wooden console and pampas grass"
-            className="w-full h-full object-cover object-left-top"
-            referrerPolicy="no-referrer"
-          />
+        <img
+          src="/assets/images/hero-boucle.webp"
+          alt="Textured cream boucle lounge chair beside wooden console and pampas grass"
+          className="w-full h-full object-cover object-left-top"
+          referrerPolicy="no-referrer"
+        />
       </motion.div>
 
       {/* Full-Width Centered Display Title in Cinzel (Clip-Mask Unveil + Scroll Scale-Up) */}
@@ -128,7 +129,7 @@ export function HeroSection({ onExplore }: HeroSectionProps) {
                   : { opacity: 1, y: '0%', letterSpacing: '0.025em' }
               }
               transition={{ duration: 0.88, delay: 0.05, ease: EDITORIAL_EASE }}
-              className="w-full font-display-serif text-[#3B2E26] font-medium leading-[0.98] text-center whitespace-nowrap select-none text-[clamp(1.3rem,6.4vw,9rem)]"
+              className="w-full font-display-serif text-[#3B2E26] font-medium leading-[1.05] text-center select-none text-[clamp(2rem,7.2vw,9rem)] whitespace-normal lg:whitespace-nowrap break-words [text-wrap:balance] pb-2"
             >
               <span className="text-[1.12em]">P</span>REMIUM{' '}
               <span className="text-[1.12em]">C</span>OLLECTION
@@ -141,14 +142,14 @@ export function HeroSection({ onExplore }: HeroSectionProps) {
           initial={shouldReduceMotion ? { scaleX: 1, opacity: 0.5 } : { scaleX: 0, opacity: 0 }}
           animate={{ scaleX: 1, opacity: 0.6 }}
           transition={{ duration: 0.9, delay: 0.28, ease: EDITORIAL_EASE }}
-          className="mx-auto mt-2 lg:mt-3 h-[1px] w-[min(92%,1420px)] bg-[#C7B7A5] origin-center"
+          className="mx-auto mt-[clamp(0.5rem,1vw,1.25rem)] lg:mt-[clamp(0.75rem,1.2vw,1.5rem)] h-[1px] w-[min(92%,1420px)] bg-[#C7B7A5] origin-center"
         />
       </div>
 
       {/* Main Content Container */}
       <div className="max-w-[1540px] mx-auto px-6 sm:px-10 lg:px-14 relative">
         {/* Two-Column Hero Lower Composition */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-6 items-start mt-5 lg:mt-12 xl:mt-14 relative">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-6 items-start mt-[clamp(1.25rem,2vw,3rem)] lg:mt-[clamp(2rem,3vw,4rem)] xl:mt-[clamp(2.5rem,3.5vw,5rem)] relative">
           {/* Left Column: Orchestrated Stagger Entry */}
           <motion.div
             variants={HERO_COLUMN_VARIANTS}
@@ -158,21 +159,21 @@ export function HeroSection({ onExplore }: HeroSectionProps) {
           >
             <motion.h2
               variants={HERO_ITEM_VARIANTS}
-              className="font-main-heading text-[#3B2E26] font-normal tracking-[0.03em] leading-[1.05] text-[clamp(2rem,3.4vw,3.75rem)]"
+              className="font-main-heading text-[#3B2E26] font-normal tracking-[0.03em] leading-[1.08] text-[clamp(1.75rem,4vw,4.5rem)] pb-2"
             >
               <span className="text-[1.26em]">C</span>OMFORT
             </motion.h2>
 
             <motion.p
               variants={HERO_ITEM_VARIANTS}
-              className="mt-4 lg:ml-10 max-w-[340px] text-[15px] leading-[1.64] text-[#4E463F]"
+              className="mt-[clamp(0.75rem,1vw,1.5rem)] lg:ml-10 max-w-[34rem] text-[clamp(1rem,1.2vw,1.25rem)] leading-[1.65] text-[#4E463F]"
             >
               Homes are essential pieces designed for comfort and support. From classic
               elegance to modern innovation, We serve as functional and stylish elements
               in homes, offices, and public spaces.
             </motion.p>
 
-            <motion.div variants={HERO_ITEM_VARIANTS} className="mt-6 lg:ml-10">
+            <motion.div variants={HERO_ITEM_VARIANTS} className="mt-[clamp(1rem,1.5vw,2rem)] lg:ml-10">
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.02 }}
@@ -210,7 +211,7 @@ export function HeroSection({ onExplore }: HeroSectionProps) {
             }
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ duration: 0.92, delay: 0.18, ease: EDITORIAL_EASE }}
-            className="lg:col-span-6 flex justify-center relative z-30 lg:translate-x-8 xl:translate-x-12 lg:mt-20 xl:mt-24 lg:-mb-12 xl:-mb-14"
+            className="lg:col-span-6 flex justify-center relative z-30 lg:translate-x-8 xl:translate-x-12 lg:mt-[clamp(1.5rem,2.5vw,4rem)] xl:mt-[clamp(2rem,3vw,5rem)] lg:-mb-[clamp(2rem,3vw,4rem)] xl:-mb-[clamp(2.5rem,3.5vw,5rem)]"
           >
             <div
               onMouseEnter={() => setPaused(true)}
@@ -228,6 +229,9 @@ export function HeroSection({ onExplore }: HeroSectionProps) {
                 className="w-full aspect-[400/520] rounded-t-full overflow-hidden bg-[#DDD6CE] relative"
                 aria-roledescription="carousel"
                 aria-label="Featured interior collection slider"
+                style={{
+                  maxHeight: 'calc(100svh - 88px - 160px)',
+                }}
               >
                 <AnimatePresence initial={false} mode="sync">
                   <motion.img

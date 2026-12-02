@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ChevronDown, ShoppingCart, Heart, User, X, Search, MessageCircle, Phone } from 'lucide-react';
+import { ChevronDown, Heart, User, X, Search, MessageCircle, Phone } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { EDITORIAL_EASE } from './MotionPrimitives';
 import { useAuth } from '../lib/auth';
@@ -9,9 +9,7 @@ import { buildWhatsAppGeneralUrl } from '../lib/whatsapp';
 import type { CategoryRecord } from '../types/catalog';
 
 interface HeaderProps {
-  cartCount: number;
   favoritesCount: number;
-  onOpenCart: () => void;
   onOpenFavorites: () => void;
 }
 
@@ -25,9 +23,7 @@ const MOBILE_NAV_ITEMS = [
 ] as const;
 
 export function Header({
-  cartCount,
   favoritesCount,
-  onOpenCart,
   onOpenFavorites,
 }: HeaderProps) {
   const [shopOpen, setShopOpen] = useState(false);
@@ -302,28 +298,8 @@ export function Header({
           </Link>
         </nav>
 
-        {/* Right: Cart, Favorites, Account & Animated Mobile Menu Toggle */}
+        {/* Right: Favorites, Account & Animated Mobile Menu Toggle */}
         <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
-          <motion.button
-            type="button"
-            whileHover={{ scale: 1.06 }}
-            whileTap={{ scale: 0.94 }}
-            onClick={onOpenCart}
-            aria-label={`Shopping cart with ${cartCount} items`}
-            className="relative p-2 text-[#6D5A47] hover:text-[#2B241F] transition-colors cursor-pointer"
-          >
-            <ShoppingCart className="w-[22px] h-[22px] stroke-[1.75]" />
-            <motion.span
-              key={cartCount}
-              initial={{ scale: 0.75 }}
-              animate={{ scale: 1 }}
-              transition={{ type: 'spring', stiffness: 450, damping: 24 }}
-              className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D94B38] text-white text-[10px] font-semibold flex items-center justify-center tabular-nums leading-none"
-            >
-              {cartCount}
-            </motion.span>
-          </motion.button>
-
           <motion.button
             type="button"
             whileHover={{ scale: 1.06 }}

@@ -148,9 +148,7 @@ function AppShell() {
     <div className="min-h-screen bg-white text-[#2B241F] flex flex-col">
       <ScrollToTopOnNavigate />
       <Header
-        cartCount={cartCount}
         favoritesCount={favorites.length}
-        onOpenCart={() => setCartOpen(true)}
         onOpenFavorites={() => setFavoritesOpen(true)}
       />
 
